@@ -99,8 +99,17 @@ def test_a_notice_goes_out_once_when_a_job_fails_twice_in_a_row(tmp_path):
         jobs.finish(jobs.start("backup"), code, error=error)
     assert sent == [
         ("media-app: backup failed twice in a row", "Details on the jobs page."),
+        ("media-app: backup works again", "It had failed 3 times in a row."),
         ("media-app: backup failed twice in a row", "Details on the jobs page."),
     ]  # not again at the third failure; a good run starts a new streak
+
+
+def test_a_good_run_after_one_failure_sends_nothing(tmp_path):
+    sent = []
+    jobs = Jobs(tmp_path / "app.db", notify=lambda title, text: sent.append((title, text)))
+    for code in (1, 0, 0, 1, 0):
+        jobs.finish(jobs.start("backup"), code)
+    assert sent == []  # one failure was never announced, so its end isn't either
 
 
 def test_the_default_notice_posts_to_the_notify_url_and_never_raises(monkeypatch, tmp_path):

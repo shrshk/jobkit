@@ -13,7 +13,7 @@ Shell jobs use the job-run command (jobkit.cli).
 
 From the jobs page: Pause (a paused job's schedule skips it: job-run exits at once, in-app schedules ask paused()),
 and Run now (an in-app job's registered function, or a launchd job's kickstart). When a job fails twice in a row,
-notify() is called once. By default it goes where JOBKIT_NOTIFY_URL or ~/.config/jobkit/notify-url says, if set:
+notify() is called once, and once more at its next good run ("works again"). By default it goes where JOBKIT_NOTIFY_URL or ~/.config/jobkit/notify-url says, if set:
 "openclaw:<node>" is a push to that phone through the OpenClaw app (title only: the push travels through OpenClaw's
 relay, so details stay on the jobs page); any other URL gets a POST of the text (ntfy-style).
 """
@@ -170,15 +170,22 @@ class Jobs:
             )
             job = self.db.execute("SELECT job FROM jobkit_runs WHERE id = ?", (run_id,)).fetchone()["job"]
             recent = self.db.execute(
-                "SELECT status FROM jobkit_runs WHERE job = ? AND status != 'running' ORDER BY id DESC LIMIT 3", (job,)
+                "SELECT status FROM jobkit_runs WHERE job = ? AND status != 'running' ORDER BY id DESC LIMIT 1000",
+                (job,),
             ).fetchall()
-        # A notice at exactly the second failure in a row: one per bad streak, not one an hour.
+        # A notice at exactly the second failure in a row: one per bad streak, not one an hour; and one when a streak
+        # that was announced ends. The title only: an error's text can hold a link with a token, and a notice service
+        # may be public.
         statuses = [r["status"] for r in recent]
-        streak = next((n for n, st in enumerate(statuses) if st == "ok"), len(statuses))
-        if exit_code and streak == 2:
-            where = f"{self.app}: " if self.app else ""
-            # The title only: an error's text can hold a link with a token, and a notice service may be public.
-            self.notify(f"{where}{job} failed twice in a row", "Details on the jobs page.")
+        where = f"{self.app}: " if self.app else ""
+        if exit_code:
+            streak = next((n for n, st in enumerate(statuses) if st == "ok"), len(statuses))
+            if streak == 2:
+                self.notify(f"{where}{job} failed twice in a row", "Details on the jobs page.")
+            return
+        before = next((n for n, st in enumerate(statuses[1:]) if st == "ok"), len(statuses) - 1)
+        if before >= 2:
+            self.notify(f"{where}{job} works again", f"It had failed {before} times in a row.")
 
     def pause(self, job: str, paused: bool = True) -> None:
         with self.lock, self.db:
